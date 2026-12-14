@@ -91,7 +91,8 @@ export function pqScanner(trackingKey, spendingPk) {
 
 /// One scheme 3 announcement (its stealth address, ephemeralPubKey, metadata) → { stealthAddress, ss } when it is the scanner's, else null.
 /// A malformed one is a skip, never an error; the announced address decides, not the view tag alone.
-export function openPq(sc, { stealthAddress, ephemeralPublicKey, metadata }) {
+/// `vaultOf` (optional): also match when `stealthAddress` is the one-time vault of the derived address (then { stealthAddress: derived, vault, ss }).
+export function openPq(sc, { stealthAddress, ephemeralPublicKey, metadata }, { vaultOf = null } = {}) {
   try {
     // sizes first, on the text: anyone may announce, and a huge one must not be decoded to find out it is the wrong size
     const hl = (x) => String(x ?? '').replace(/^0x/, '').length;
@@ -105,7 +106,9 @@ export function openPq(sc, { stealthAddress, ephemeralPublicKey, metadata }) {
     const off = offsetOf(ss);
     if (off === null) return null;
     const a = addressOfPoint(point(sc.spendingPk, 'the spending key').add(P.BASE.multiply(off)));
-    return a.toLowerCase() === String(stealthAddress).toLowerCase() ? { stealthAddress: a, ss: hx(ss) } : null;
+    if (a.toLowerCase() === String(stealthAddress).toLowerCase()) return { stealthAddress: a, ss: hx(ss) };
+    if (vaultOf && String(vaultOf(a)).toLowerCase() === String(stealthAddress).toLowerCase()) return { stealthAddress: a, vault: checksum(stealthAddress), ss: hx(ss) };
+    return null;
   } catch { return null; }
 }
 
@@ -113,7 +116,7 @@ export function openPq(sc, { stealthAddress, ephemeralPublicKey, metadata }) {
 export const pqStealthKey = (spendingSk, ss) => '0x' + ((big(unhex(spendingSk)) + offsetOf(unhex(ss))) % N).toString(16).padStart(64, '0');
 
 /// Announcer logs → the scheme 3 payments `sc` can open, each with its one-time private key when `spendingSk` is given.
-export function scanStealthPq(logs, sc, spendingSk = null) {
+export function scanStealthPq(logs, sc, spendingSk = null, { vaultOf = null } = {}) {
   const out = [];
   for (const l of logs || []) {
     try {
@@ -122,11 +125,12 @@ export function scanStealthPq(logs, sc, spendingSk = null) {
       const d = String(l.data).replace(/^0x/, ''), at = (o) => Number(BigInt('0x' + d.slice(o * 2, o * 2 + 64)));
       const bytesAt = (o) => '0x' + d.slice(o * 2 + 64, o * 2 + 64 + at(o) * 2);
       const a = { stealthAddress: checksum(String(t[2]).slice(-40)), ephemeralPublicKey: bytesAt(at(0)), metadata: bytesAt(at(32)) };
-      const m = openPq(sc, a);
+      const m = openPq(sc, a, { vaultOf });
       if (!m) continue;
       const md = a.metadata.slice(2), s = md.slice(2, 10);
       const token = s === 'a9059cbb' ? checksum(md.slice(10, 50)) : s === 'eeeeeeee' ? 'ETH' : null;
       out.push({ ...a, caller: checksum(String(t[3]).slice(-40)), viewTag: '0x' + md.slice(0, 2), token, amount: token && md.length >= 114 ? BigInt('0x' + md.slice(50, 114)) : null,
+        ...(m.vault ? { stealthAddress: checksum(m.stealthAddress), vault: m.vault } : {}),
         ...(spendingSk ? { stealthPrivateKey: pqStealthKey(spendingSk, m.ss) } : {}) });
     } catch { /* a log that does not read is a skip */ }
   }

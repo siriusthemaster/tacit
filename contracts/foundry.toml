@@ -35,3 +35,15 @@ script = "script/checkpoints"
 out = "out/checkpoints"
 via_ir = false
 optimizer_runs = 200
+
+# Silent stealth exits, stage 2 (StealthVaultFactory) builds and tests on its own, against a fork of Sepolia:
+#   SEPOLIA_RPC=https://ethereum-sepolia-rpc.publicnode.com FOUNDRY_PROFILE=stealth forge test
+[profile.stealth]
+skip = []
+src = "src/stealth"
+test = "test/stealth"
+script = "script/stealth"
+out = "out/stealth"
+solc_version = "0.8.39"
+via_ir = false
+optimizer_runs = 200

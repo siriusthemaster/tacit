@@ -149,7 +149,9 @@ export function parseAnnouncement(log) {
 }
 
 /// The payments among `logs` that `keys` ({ pView, pSpend } private, hex) can open, each with its one-time private key. `token` narrows to one asset.
-export function scanStealth(logs, { pView, pSpend }, { token = null } = {}) {
+/// `vaultOf` (stealth-vault-per-payment.js vaultMatcher): also take an announcement whose address is the one-time vault of the derived address; such a
+/// hit keeps the one-time address as stealthAddress and adds { vault }.
+export function scanStealth(logs, { pView, pSpend }, { token = null, vaultOf = null } = {}) {
   const out = [], v = unhex(pView), s = BigInt(hx(unhex(pSpend)));
   for (const l of logs || []) {
     const a = parseAnnouncement(l);
@@ -159,8 +161,9 @@ export function scanStealth(logs, { pView, pSpend }, { token = null } = {}) {
     if (hx(sh.slice(0, 1)) !== a.viewTag.toLowerCase()) continue;     // the cheap miss, 255 in 256
     const k = (s + BigInt(hx(sh))) % N;
     const priv = k.toString(16).padStart(64, '0');
-    if (addressOfPoint(P.BASE.multiply(k)) !== a.stealthAddress) continue;
-    out.push({ ...a, stealthPrivateKey: '0x' + priv });
+    const x = addressOfPoint(P.BASE.multiply(k));
+    if (x === a.stealthAddress) { out.push({ ...a, stealthPrivateKey: '0x' + priv }); continue; }
+    if (vaultOf && checksum(vaultOf(x)) === a.stealthAddress) out.push({ ...a, stealthAddress: x, vault: a.stealthAddress, stealthPrivateKey: '0x' + priv });
   }
   return out;
 }

@@ -69,7 +69,7 @@ export const SCAN_OVERLAP = 128;
 /// before that (never before `from`). `onProgress({ at, from, to, found })` after each range.
 /// A range that fails for another reason throws, with `next` on the error: what was read before it is in `e.hits`.
 /// `filter(from, to)` and `scan(logs)` default to scheme 1 (stealth-withdraw.js); stealth-receive-pq.js passes scheme 3's.
-export async function scanAnnouncements({ rpcCall, keys, from, to, step = 50_000, minStep = 500, token = null, overlap = 0, onProgress = () => {}, signal = null, filter = SW.announceFilter, scan = (logs) => SW.scanStealth(logs, keys, { token }) }) {
+export async function scanAnnouncements({ rpcCall, keys, from, to, step = 50_000, minStep = 500, token = null, overlap = 0, onProgress = () => {}, signal = null, vaultOf = null, filter = SW.announceFilter, scan = (logs) => SW.scanStealth(logs, keys, { token, vaultOf }) }) {
   const end = typeof to === 'number' ? to : Number(big(await rpcCall('eth_blockNumber', [])));
   const hits = [], seen = new Set();
   let at = Number(from), w = Math.max(minStep, step);

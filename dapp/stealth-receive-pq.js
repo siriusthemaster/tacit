@@ -72,10 +72,10 @@ export async function registrationPq(address, meta, rpcCall) {
 export const announceFilterPq = (from, to) => ({ ...SW.announceFilter(from, to), topics: [SW.T_ANNOUNCE, PQ.PQ_SCHEME_TOPIC] });
 
 /// Scheme 3 logs → the payments these keys open, each with tx, block and scheme: 3 (and its one-time key only when `withKeys`).
-export function scanLogsPq(logs, keys, { token = null, withKeys = false } = {}) {
+export function scanLogsPq(logs, keys, { token = null, withKeys = false, vaultOf = null } = {}) {
   const sc = scannerOf(keys), out = [];
   for (const l of logs || []) {
-    for (const h of PQ.scanStealthPq([l], sc, withKeys ? keys.spendingSk : null)) {
+    for (const h of PQ.scanStealthPq([l], sc, withKeys ? keys.spendingSk : null, { vaultOf })) {
       if (token && String(h.token || '').toLowerCase() !== String(token).toLowerCase()) continue;
       out.push({ ...h, scheme: 3, tx: l.transactionHash ?? null, block: l.blockNumber != null ? Number(BigInt(l.blockNumber)) : null });
     }
@@ -84,8 +84,8 @@ export function scanLogsPq(logs, keys, { token = null, withKeys = false } = {}) 
 }
 
 /// The scheme 3 payments to `keys` announced in [from, to], read as stealth-receive.js scanAnnouncements reads scheme 1's (same options, same answer).
-export function scanAnnouncementsPq({ keys, token = null, ...o }) {
-  return scanAnnouncements({ ...o, keys, filter: announceFilterPq, scan: (logs) => scanLogsPq(logs, keys, { token }) });
+export function scanAnnouncementsPq({ keys, token = null, vaultOf = null, ...o }) {
+  return scanAnnouncements({ ...o, keys, filter: announceFilterPq, scan: (logs) => scanLogsPq(logs, keys, { token, vaultOf }) });
 }
 
 /// The one-time private key of a scheme 3 payment found earlier, from what is kept of it (its ephemeral key, view tag and address): the page keeps no
