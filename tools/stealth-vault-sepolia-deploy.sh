@@ -3,11 +3,11 @@
 set -euo pipefail
 export PATH=$HOME/.foundry/bin:$PATH
 RPC=${RPC:?}
-KEY=${KEY:?}
+KEY=${KEY:?a throwaway Sepolia test key}
 FACTORY=0x000000000e8CB9ed9DC2114d79d9215eacb9cB07
 PQEXEC=0x00000000b6283E903Fb49E8734609676d494c2cE
 SLHDSA=0x5Ce3A739757323aF403Be00E0C574b9ecABcCD42
-PK=\${PQ_PUBKEY:?32-byte SLH-DSA-SHA2-128s public key, 0x-hex}
+PK=${PQ_PUBKEY:?32-byte SLH-DSA-SHA2-128s public key, 0x-hex}
 [ "$(cast chain-id --rpc-url $RPC)" = "11155111" ] || { echo "not Sepolia"; exit 1; }
 SALT=$(python3 -c "import secrets;print(secrets.randbelow(2**95))")
 CFG=$(cast calldata "configure((address,bytes)[],uint16,address[],uint16)" "[($SLHDSA,$PK)]" 1 "[]" 0)
