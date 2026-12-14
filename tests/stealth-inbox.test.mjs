@@ -401,4 +401,37 @@ await t('a key whose paying address names its one-time address in the registry i
   assert.equal(await quietCheck(w2.ctx), null);
 });
 
+await t('silent stealth exits stage 1: a vault is named once (a contract only), kept as an address, offered on an ETH row, and the move signs one transaction to it', async () => {
+  const w = world({ chainId: 1 }), VAULT = '0x' + '5a'.repeat(20), EOA = '0x' + '5b'.repeat(20), orig = w.ctx.rpc;
+  w.ctx.rpc = async (m, p) => (m === 'eth_getCode' ? (p[0].toLowerCase() === VAULT ? '0x6080' : '0x') : orig(m, p));
+  const { root, ui } = mount(w);
+  await ui.scan();
+  const a = SW.checksum(ethPay.to);
+  assert.ok(root.querySelector('.st-vault'), 'the vault section is there, off until a vault is named');
+  assert.ok(!root.querySelector('[data-tovault]'), 'no move into a vault before one is named');
+  ui.state.vaultIn = EOA; await ui.saveVaultUi();
+  assert.match(root.querySelector('#st-note').textContent, /no contract/i);
+  assert.equal(ui.state.vault, null);
+  assert.ok(![...w.mem.values()].includes(SW.checksum(EOA)));
+  ui.state.vaultIn = VAULT; await ui.saveVaultUi();
+  assert.equal(ui.state.vault, SW.checksum(VAULT));
+  assert.ok([...w.mem.entries()].some(([k, v]) => k.startsWith('tacit/stealth/v1/vault/') && v === SW.checksum(VAULT)));
+  const btn = root.querySelector('[data-tovault="' + a + '"]');
+  assert.ok(btn, 'an ETH row offers the move');
+  assert.ok(!root.querySelector('[data-tovault="' + SW.checksum(tacPay.to) + '"]'), 'a TAC-only row does not');
+  btn.click(); await settle(ui);
+  const raw = w.calls.find((c) => c[0] === 'sendRaw');
+  assert.ok(raw, 'one transaction signed and handed to the page');
+  assert.equal(chainOfRaw(raw[1]), 1n);
+  assert.ok(raw[1].toLowerCase().includes(VAULT.slice(2)), 'its recipient is the vault');
+  assert.match(root.querySelector('#st-note').textContent, /Moved .* ETH into your vault/);
+  assert.equal(w.calls.filter((c) => c[0] === 'sendRaw').length, 1);
+  const r2 = w.doc.createElement('div'); w.doc.body.appendChild(r2); const u2 = makeInbox(w.ctx, r2); u2.paint();
+  assert.equal(u2.state.vault, SW.checksum(VAULT));
+  r2.querySelector('[data-vault-forget]').click();
+  assert.equal(u2.state.vault, null);
+  assert.ok(!r2.querySelector('[data-tovault]'));
+  assert.ok(![...w.mem.values()].some((v) => /^0x[0-9a-f]{64}$/i.test(String(v))), 'no private key kept');
+});
+
 console.log(`${n} passed`);

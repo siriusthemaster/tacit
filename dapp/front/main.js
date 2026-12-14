@@ -2148,7 +2148,7 @@ async function stealthInboxOpen() {
 }
 // what Private receive is handed: the wallet's keys, nodes, and the ways it sends
 async function stealthCtx() {
-  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=ba645361'), chainMods()]);
+  const [m, [cf]] = await Promise.all([import('/stealth-inbox.js?cb=38c8122c'), chainMods()]);
   const cfg = cf.tacitChain();
   return [m, {
     walletPriv, pubHex: S.key.pubHex,

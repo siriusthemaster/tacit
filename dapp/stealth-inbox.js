@@ -9,6 +9,7 @@
 // scheme 3 announcements and moves what they paid the same two ways (stealth-receive-pq.js, loaded through ctx.loadPq as it brings ML-KEM-768).
 import * as SW from './stealth-withdraw.js';
 import * as SR from './stealth-receive.js';
+import * as SV from './stealth-vault.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (a, n = 6) => (a && a.length > 2 * n + 2 ? `${a.slice(0, n + 2)}…${a.slice(-n)}` : a || '');
@@ -76,7 +77,9 @@ export function makeInbox(ctx, root) {
   const keys = SR.stealthKeys(ctx.walletPriv());
   const K = `tacit-stealth-inbox:${String(ctx.pubHex || keys.meta).slice(0, 24)}`;
   const saved = (() => { try { return JSON.parse(ctx.storage.get(K) || 'null'); } catch { return null; } })();
-  const S = { next: Number(saved?.next ?? ctx.scanFrom ?? 0), nextPq: Number(saved?.nextPq ?? ctx.scanFrom ?? 0), pqNeed: false, hits: Array.isArray(saved?.hits) ? saved.hits : [], held: new Map(), heldErr: false, terms: null, reg: null, regPq: null, regAddr: null, busy: '', act: '', note: '', bad: false, progress: '', dest: {}, pq: null, pqKeys: null };
+  const S = { next: Number(saved?.next ?? ctx.scanFrom ?? 0), nextPq: Number(saved?.nextPq ?? ctx.scanFrom ?? 0), pqNeed: false, hits: Array.isArray(saved?.hits) ? saved.hits : [], held: new Map(), heldErr: false, terms: null, reg: null, regPq: null, regAddr: null, busy: '', act: '', note: '', bad: false, progress: '', dest: {}, pq: null, pqKeys: null, vault: null, vaultIn: '' };
+  const vstore = { getItem: (k) => ctx.storage.get(k), setItem: (k, v) => ctx.storage.set(k, v), removeItem: (k) => ctx.storage.set(k, '') };
+  try { S.vault = SV.loadVault(vstore, ctx.chainId ?? 1); } catch { S.vault = null; }
   const save = () => ctx.storage.set(K, JSON.stringify({ next: S.next, nextPq: S.nextPq, hits: S.hits }));
   const say = (text, bad = false) => { S.note = text; S.bad = bad; paint(); if (text) root?.querySelector?.('#st-note')?.scrollIntoView?.({ block: 'nearest' }); };
   const logs = ctx.logRpc || ctx.rpc;
@@ -235,6 +238,29 @@ export function makeInbox(ctx, root) {
       readHeld();
     } catch (e) { say(said(e), true); } finally { S.busy = ''; paint(); }
   }
+  // Silent stealth exits, stage 1: the hash-signature vault this wallet names (an address on this chain, kept on the device) and the one-step move into it
+  async function saveVaultUi() {
+    if (S.busy) return;
+    const v = String(S.vaultIn || '').trim();
+    S.busy = 'vault'; S.act = 'vault'; say('Checking that the vault is a contract on this chain…');
+    try {
+      const c = await SV.checkVault({ rpcCall: ctx.rpc, vault: v, chainId: ctx.chainId ?? 1 });
+      SV.saveVault(vstore, ctx.chainId ?? 1, c.vault); S.vault = c.vault; S.vaultIn = '';
+      say(`Vault saved: ${short(c.vault)}. Payments with ETH at their one-time address can now be moved into it.`);
+    } catch (e) { say(said(e).replace(/^Vault: /, ''), true); } finally { S.busy = ''; paint(); }
+  }
+  function forgetVault() { SV.saveVault(vstore, ctx.chainId ?? 1, null); S.vault = null; say('Vault forgotten on this device.'); }
+  async function moveToVault(addr) {
+    if (S.busy) return;
+    if (!S.vault) return say('Name your vault first.', true);
+    S.busy = addr; S.act = 'vault'; say('Signing with the one-time key…');
+    try {
+      const tx = await SV.moveEthToVault({ rpcCall: ctx.rpc, hit: await hitOf(addr), vault: S.vault, chainId: ctx.chainId ?? 1 });
+      const h = await ctx.sendRaw(tx.raw);
+      say(`Moved ${fmtEth(tx.value)} ETH into your vault ${short(tx.vault)}. Transaction ${short(h, 8)}. The one-time key signed this one hop; from the vault on, only its hash-based keys can move it.`);
+      readHeld();
+    } catch (e) { say(said(e).replace(/^Vault: /, ''), true); } finally { S.busy = ''; paint(); }
+  }
   async function sendEth(addr) {
     if (S.busy) return;
     const to = String(S.dest[addr] || '').trim();
@@ -275,6 +301,7 @@ export function makeInbox(ctx, root) {
         const fits = !!ctx.privateDeposit && !!SR.oneTimeSigner && S.depCost != null && held.eth > S.depCost + 10n ** 12n;
         if (ctx.privateDeposit && SR.oneTimeSigner && S.depCost != null && !fits) acts.push(`<p class="note mute">Moving it into your private balance takes about ${fmtEth(S.depCost)} ETH in network fees right now, about what it holds, so send it to an address.</p>`);
         if (fits) acts.push(`${btn('', `data-mineeth="${esc(h.stealthAddress)}"`, 'move', 'Move into my private ETH balance', 'Moving…')}<p class="note mute">This address deposits it into the pool itself, to your own private balance, where it is private again. The network fee, about ${fmtEth(S.depCost)} ETH now, comes out of it.</p>`);
+        if (S.vault) acts.push(`${btn('', `data-tovault="${esc(h.stealthAddress)}"`, 'vault', 'Move into my vault', 'Moving…')}<p class="note mute">Sends it to your vault ${esc(short(S.vault))}, a contract only hash-based signatures can move. The one-time key signs this one hop.</p>`);
         acts.push(`<div class="st-send"><label class="st-or" for="st-d-${esc(h.stealthAddress)}">${fits ? 'Or send it to an address' : 'Send it to an address'}</label><div class="st-send-row"><input class="addr" id="st-d-${esc(h.stealthAddress)}" type="text" placeholder="0x… address to send it to" autocomplete="off" spellcheck="false" autocapitalize="off" data-dest="${esc(h.stealthAddress)}" value="${esc(S.dest[h.stealthAddress] || '')}">${btn(' ghost', `data-sendeth="${esc(h.stealthAddress)}"`, 'send', 'Send', 'Sending…')}</div><p class="note warn">Sending it on links this one-time address to the one you type. A fresh address keeps it private.</p></div>`);
       }
     }
@@ -298,6 +325,11 @@ export function makeInbox(ctx, root) {
   }
   const pqNeedPart = () => `<h3>Post-quantum meta-address (ERC-8441 scheme 3)</h3>
       <p class="note mute">A post-quantum one-time address needs a PQ ID: signing in with a passkey makes one, or turn one on in the Receive tab of the Tacit chain page. Its keys come from the PQ ID and never from your Tacit key, so a future quantum computer cannot rebuild them.</p>`;
+  const vaultPart = () => `<details class="st-vault"${S.vault ? ' open' : ''}><summary>Hash-signature vault (optional)</summary>
+      <p class="note mute">Name a contract that only hash-based signatures can move, such as a multisig locked to PQExecutor. A payment found here can then go into it in one step. Off until you name one.</p>
+      ${S.vault ? `<p class="note">Vault on this chain: <span class="mono" title="${esc(S.vault)}">${esc(short(S.vault))}</span> <button class="link" type="button" data-vault-forget${S.busy ? ' disabled' : ''}>Forget</button></p>`
+        : `<div class="st-send-row"><input class="addr" id="st-vault-in" type="text" placeholder="0x… vault contract" autocomplete="off" spellcheck="false" autocapitalize="off" data-vault-in value="${esc(S.vaultIn)}"><button class="btn ghost" type="button" data-vault-save${S.busy ? ' disabled' : ''}${S.busy === 'vault' ? ' aria-busy="true"' : ''}>${S.busy === 'vault' ? 'Checking…' : 'Save vault'}</button></div>`}
+      <p class="note warn">The hop into the vault is still signed once by the one-time address's secp256k1 key.</p></details>`;
   const CHECK = '<svg class="st-ck" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/><path d="M7 12.4l3.2 3.1L17 8.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function paint() {
     if (!root) return;
@@ -314,6 +346,7 @@ export function makeInbox(ctx, root) {
       <details class="st-full"><summary>Show the full address</summary><p class="mono st-meta" id="st-meta">${esc(keys.st)}</p></details>
       ${reg}
       ${S.pq ? pqPart() : S.pqNeed ? pqNeedPart() : ''}
+      ${vaultPart()}
       <h3>Payments to you</h3>
       <button class="btn st-scan" type="button" data-scan${S.busy ? ' disabled' : ''}${S.busy === 'scan' ? ' aria-busy="true"' : ''}>${S.busy === 'scan' ? `Scanning${S.progress ? ` ${S.progress}` : ''}…` : 'Scan for payments'}</button>
       <p class="st-sub">Read from block ${S.next.toLocaleString('en-US')} on. <button class="link" type="button" data-rescan${S.busy ? ' disabled' : ''}>Scan again from the start</button></p>
@@ -331,6 +364,10 @@ export function makeInbox(ctx, root) {
     root.querySelector('[data-scan]')?.addEventListener('click', () => scan());
     root.querySelector('[data-rescan]')?.addEventListener('click', rescan);
     for (const b of root.querySelectorAll('[data-reshield]')) b.addEventListener('click', () => reshield(b.dataset.reshield));
+    for (const b of root.querySelectorAll('[data-tovault]')) b.addEventListener('click', () => moveToVault(b.dataset.tovault));
+    root.querySelector('[data-vault-save]')?.addEventListener('click', saveVaultUi);
+    root.querySelector('[data-vault-forget]')?.addEventListener('click', forgetVault);
+    root.querySelector('[data-vault-in]')?.addEventListener('input', (e) => { S.vaultIn = e.target.value; });
     for (const b of root.querySelectorAll('[data-sendeth]')) b.addEventListener('click', () => sendEth(b.dataset.sendeth));
     for (const b of root.querySelectorAll('[data-mineeth]')) b.addEventListener('click', () => depositEth(b.dataset.mineeth));
     for (const i of root.querySelectorAll('[data-dest]')) i.addEventListener('input', (e) => { S.dest[i.dataset.dest] = e.target.value; });
@@ -339,5 +376,5 @@ export function makeInbox(ctx, root) {
   if (S.hits.length) readHeld();
   // reads the Announcer again from the first block a payment to this wallet could be in (what was found stays: a payment seen twice is one row)
   function rescan() { return scan({ from: Number(ctx.scanFrom ?? 0) }); }
-  return { paint, registration, scan, rescan, register, registerPq, reshield, sendEth, depositEth, readHeld, ready, state: S, keys };
+  return { paint, registration, scan, rescan, register, registerPq, reshield, sendEth, depositEth, saveVaultUi, forgetVault, moveToVault, readHeld, ready, state: S, keys };
 }
