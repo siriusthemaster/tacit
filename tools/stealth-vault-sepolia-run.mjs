@@ -34,6 +34,7 @@ const start = Number(BigInt(await rpcCall('eth_blockNumber', [])));
 log('funder (test key)', funder, 'balance', BigInt(await rpcCall('eth_getBalance', [funder, 'latest'])), 'wei');
 
 // the vault: a contract, with PQExecutor as its only owner
+for (let i = 0; i < 30 && (await rpcCall('eth_getCode', [VAULT, 'latest'])) === '0x'; i++) await new Promise((r) => setTimeout(r, 2000));   // a public node can lag a block behind the deploy
 const call = (to, data) => rpcCall('eth_call', [{ to, data }, 'latest']);
 const owners = await call(VAULT, '0x' + hex(keccak_256(new TextEncoder().encode('getOwners()')).slice(0, 4)));
 const executor = await call(VAULT, '0x' + hex(keccak_256(new TextEncoder().encode('executor()')).slice(0, 4)));
@@ -73,7 +74,8 @@ for (const [name, hit, key] of [['scheme1', mine1, mine1.stealthPrivateKey], ['s
   txs[name].move = h; txs[name].movedWei = m.value.toString();
   log(name, 'moved', m.value, 'wei into the vault', link(h));
 }
-const after = BigInt(await rpcCall('eth_getBalance', [VAULT, 'latest']));
+let after = before;
+for (let i = 0; i < 30; i++) { after = BigInt(await rpcCall('eth_getBalance', [VAULT, 'latest'])); if (after - before === moved) break; await new Promise((r) => setTimeout(r, 2000)); }   // wait for a lagging public node
 if (after - before !== moved) throw new Error('the vault balance does not match what was moved');
 log('vault balance +' + moved + ' wei, as moved');
 writeFileSync(OUT, JSON.stringify({ chainId: CHAIN, funder, vault: vaultInfo, amountWei: AMOUNT.toString(), txs: Object.fromEntries(Object.entries(txs).map(([k, v]) => [k, { ...v, links: { pay: link(v.pay), announce: link(v.announce), move: link(v.move) } }])), vaultBalanceDeltaWei: (after - before).toString() }, null, 2));
