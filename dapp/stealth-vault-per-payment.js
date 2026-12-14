@@ -22,7 +22,7 @@ export const SEPOLIA = {
   multisigImpl: '0xD54cb65224410F3Ff97a8E72f363f224419f4FB0',
   pqExecutor: '0x00000000b6283E903Fb49E8734609676d494c2cE',
   slhDsaVerifier: '0x5Ce3A739757323aF403Be00E0C574b9ecABcCD42',
-  factory: null,   // StealthVaultFactory, from tools/stealth-vault-factory-deploy.sh (CREATE2: the same address wherever it is deployed with these arguments)
+  factory: '0x59cd4875C65C03236Fd8516cFF6dCFCe2423CC92',   // StealthVaultFactory, from tools/stealth-vault-factory-deploy.sh (CREATE2: same code and arguments, same address)
 };
 
 const strip = (h) => String(h ?? '').replace(/^0x/, '');

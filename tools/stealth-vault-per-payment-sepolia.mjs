@@ -42,21 +42,32 @@ const cfg = { ...V2.SEPOLIA, factory: SW.checksum(FACTORY) };
 for (let i = 0; i < 30 && (await rpcCall('eth_getCode', [cfg.factory, 'latest'])) === '0x'; i++) await sleep(2000);
 const funder = addrOf(FUNDER_KEY);
 const signer = SR.oneTimeSigner({ rpcCall, hit: { stealthAddress: funder, stealthPrivateKey: FUNDER_KEY }, chainId: CHAIN });
-const send = async (name, tx) => { const h = await signer.send(tx); const rc = await waitReceipt(h); if (rc.status !== '0x1') throw new Error(name + ' reverted: ' + h); log(name, link(h), 'gasUsed', BigInt(rc.gasUsed)); return { hash: h, block: Number(BigInt(rc.blockNumber)), gasUsed: BigInt(rc.gasUsed).toString() }; };
+const send = async (name, tx) => {
+  let h;
+  for (let i = 0; ; i++) {
+    try { h = await signer.send(tx); break; }
+    catch (e) { if (i >= 10 || !/estimateGas|nonce|underpriced|already known/i.test(String(e.message))) throw e; log(name, 'retry:', String(e.message).slice(0, 80)); await sleep(4000); }
+  }
+  const rc = await waitReceipt(h); if (rc.status !== '0x1') throw new Error(name + ' reverted: ' + h); log(name, link(h), 'gasUsed', BigInt(rc.gasUsed)); return { hash: h, block: Number(BigInt(rc.blockNumber)), gasUsed: BigInt(rc.gasUsed).toString() }; };
 const start = await blockNo();
 log('relayer and payer (test key)', funder, 'balance', await bal(funder), 'wei; factory', cfg.factory);
 
 // the recipient: fresh scheme 1 keys, fresh scheme 3 keys, and a fresh hash-only vault root
-const keys1 = SR.stealthKeys(rnd()), keys3 = SQ.stealthKeysPq(rnd()), vaultRoot = '0x' + hex(rnd());
+const root1 = rnd(), root3 = rnd(), vaultRoot = '0x' + hex(rnd());
+const keys1 = SR.stealthKeys(root1), keys3 = SQ.stealthKeysPq(root3);
 // the payer: each one-time address, then its vault, paid and announced
 const pays = { scheme1: V2.exitToVault(cfg, SW.stealthExit(keys1.st)), scheme3: V2.exitToVault(cfg, PQ.stealthExitPq(keys3.meta)) };
 if (pays.scheme1.to === pays.scheme3.to) throw new Error('two payments, one vault');
-const out = { chainId: CHAIN, factory: cfg.factory, relayer: funder, amountWei: AMOUNT.toString(), vaultRoot, payments: {} };
+// TEST secrets of the recipient, kept from the start so a run cut short leaves every vault claimable and spendable
+const out = { chainId: CHAIN, factory: cfg.factory, relayer: funder, amountWei: AMOUNT.toString(), recipientTestSecrets: { scheme1Root: '0x' + hex(root1), scheme3Root: '0x' + hex(root3), vaultRoot }, payments: {} };
+const save = () => writeFileSync(OUT, JSON.stringify(out, null, 2), { mode: 0o600 });
+save();
 for (const [name, p, scheme] of [['scheme1', pays.scheme1, 1], ['scheme3', pays.scheme3, 3]]) {
   if ((await rpcCall('eth_getCode', [p.to, 'latest'])) !== '0x') throw new Error(name + ': the vault already has code');
   const pay = await send(name + ' pay vault', { to: p.to, value: AMOUNT });
   const ann = await send(name + ' announce', { to: SW.ANNOUNCER, data: SW.announceCalldata(p.to, p.announce.ephemeralPublicKey, SW.ethMetadata(p.announce.viewTag, AMOUNT), scheme) });
   out.payments[name] = { oneTimeAddress: p.oneTime, vault: p.to, pay: pay.hash, announce: ann.hash };
+  save();
   log(name, 'one-time address', p.oneTime, '→ vault', p.to, '(no code yet), balance', await bal(p.to));
 }
 
@@ -82,6 +93,7 @@ for (const name of ['scheme1', 'scheme3']) {
     if (i === 3 && /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(RPC)) await raw('evm_mine', []);   // a local fork mines only on demand
     await sleep(2000);
   }
+  for (let i = 0; i < 30; i++) { const r = await raw('eth_call', [{ from: funder, ...c.deploy }, 'latest']); if (!r.error) break; await sleep(3000); }
   const dp = await send(name + ' deploy', c.deploy);
   for (let i = 0; i < 30 && (await rpcCall('eth_getCode', [c.vault, 'latest'])) === '0x'; i++) await sleep(2000);
   const keys = await rpcCall('eth_call', [{ to: cfg.pqExecutor, data: VP.selector('getKeys(address)') + a32(c.vault) }, 'latest']);
@@ -90,6 +102,7 @@ for (const name of ['scheme1', 'scheme3']) {
   if (BigInt(owners.slice(2 + 64, 2 + 128)) !== 1n || SW.checksum('0x' + owners.slice(-40)) !== SW.checksum(cfg.pqExecutor)) throw new Error(name + ': PQExecutor is not the only owner');
   const nonce = Number(BigInt(await rpcCall('eth_getTransactionCount', [hit.stealthAddress, 'latest']))), held = await bal(hit.stealthAddress);
   if (nonce !== 0 || held !== 0n) throw new Error(name + ': the one-time address sent or holds something');
+  save();
   Object.assign(o, { pqPublicKey: pq[name].publicKey, commit: cm.hash, deploy: dp.hash, deployGas: dp.gasUsed, vaultBalanceWei: (await bal(c.vault)).toString(), oneTimeNonce: nonce, oneTimeBalanceWei: '0' });
   log(name, 'vault claimed', c.vault, 'owner PQExecutor only, key', pq[name].publicKey.slice(0, 18) + '…; one-time address nonce 0, balance 0');
 }
@@ -137,5 +150,5 @@ out.links = Object.fromEntries([
   ['attempt 4 commit', link(recommit.hash)],
   ['withdrawal', link(w.hash)],
 ]);
-writeFileSync(OUT, JSON.stringify(out, null, 2), { mode: 0o600 });
+save();
 log('written', OUT);
